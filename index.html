@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login Page - ශ්‍රී මේධංකර දහම් පාසල</title>
+  <link id="appFavicon" rel="icon" type="image/jpeg" href="logo.jpeg" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="style.css" />
+
+  <link rel="manifest" href="manifest.json">
+
+<meta name="theme-color" content="#720e1e">
+
+<meta name="apple-mobile-web-app-capable"
+      content="yes">
+
+<meta name="apple-mobile-web-app-status-bar-style"
+      content="default">
+
+<link rel="apple-touch-icon"
+      href="logo.jpeg">
+
+</head>
+
+<script>
+if ("serviceWorker" in navigator) {
+    navigator.serviceWorker
+        .register("./service-worker.js")
+        .catch(console.error);
+}
+</script>
+
+<body class="login-body">
+  <div id="slideshow" class="slideshow-bg" aria-hidden="true">
+    <div id="slideA" class="slide-layer is-active"></div>
+    <div id="slideB" class="slide-layer"></div>
+  </div>
+  <div class="slideshow-overlay" aria-hidden="true"></div>
+
+  <div class="login-card">
+    <div class="login-header">
+      <div id="loginLogo"></div>
+      <h2>› fïOxlr oyï mdi,</h2>
+      <p>කනංකෙ රජමහ විහාරය <br>
+        ශිෂ්‍ය හා පරිපාලක පිවිසුම් ද්වාරය</p>
+    </div>
+
+    <div id="errBox" class="msg msg-err" style="display:none;"></div>
+
+    <form id="loginForm">
+      <div class="form-group">
+        <label for="username">පරිශීලක නාමය / ශිෂ්‍ය අංකය (Student ID)</label>
+        <input id="username" type="text" required autocomplete="username" placeholder="උදා: XXSMXXX or XXXXXX" />
+      </div>
+      <div class="form-group">
+        <label for="password">මුරපදය (Password)</label>
+        <input id="password" type="password" required autocomplete="current-password" placeholder="මුරපදය ඇතුළත් කරන්න" />
+      </div>
+      <button type="submit" class="btn btn-maroon" style="width:100%;">පද්ධතියට ඇතුළත් වන්න (Login)</button>
+
+      <button id="installApp"
+        type="button"
+        class="btn btn-gold"
+        style="width:100%; margin-top:10px;">
+    යෙදුම ස්ථාපනය කරන්න (Install App)
+</button>
+
+<script>
+    let installPrompt = null;
+
+    const installBtn =
+        document.getElementById("installApp");
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        installPrompt = e;
+    });
+
+    installBtn.addEventListener("click", async () => {
+
+        if (installPrompt) {
+
+            await installPrompt.prompt();
+
+            const result = await installPrompt.userChoice;
+
+            if (result.outcome === "accepted") {
+                installBtn.style.display = "none";
+            }
+
+            installPrompt = null;
+
+        } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+
+            alert(
+                "Safari browser එකෙන් Share → Add to Home Screen තෝරන්න."
+            );
+
+        } else {
+
+            alert(
+                "Browser Menu (⋮) → Install App හෝ Add to Home Screen තෝරන්න."
+            );
+
+        }
+    });
+
+    window.addEventListener("appinstalled", () => {
+        installBtn.style.display = "none";
+    });
+
+    if (
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.navigator.standalone === true
+    ) {
+        installBtn.style.display = "none";
+    }
+</script>
+
+    </form>
+  </div>
+
+  <script src="db.js"></script>
+  <script>
+    const db = loadDB();
+    setFavicon(db);
+    document.getElementById("loginLogo").innerHTML = logoHTML(db, 84);
+
+    const slides = Array.isArray(db.slideshowImages) ? db.slideshowImages.filter(Boolean) : [];
+    const slideA = document.getElementById("slideA");
+    const slideB = document.getElementById("slideB");
+
+    if (slides.length > 0) {
+      let activeLayer = slideA;
+      let standbyLayer = slideB;
+      let idx = 0;
+
+      activeLayer.style.backgroundImage = `url("${slides[0]}")`;
+      activeLayer.classList.add("is-active");
+
+      if (slides.length > 1) {
+        setInterval(() => {
+          idx = (idx + 1) % slides.length;
+          standbyLayer.style.backgroundImage = `url("${slides[idx]}")`;
+          standbyLayer.classList.add("is-active");
+          activeLayer.classList.remove("is-active");
+
+          const prev = activeLayer;
+          activeLayer = standbyLayer;
+          standbyLayer = prev;
+        }, 4500);
+      }
+    }
+
+    const existing = getSession();
+    if (existing) {
+      window.location.href = existing.role === "student" ? "student.html" : "admin.html";
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+     
+      const u = document.getElementById("username")
+    .value.trim().toUpperCase();
+
+const p = document.getElementById("password").value;
+
+const latestDB = loadDB();
+
+const user = latestDB.users.find(x =>
+    String(x.username).trim().toUpperCase() === u &&
+    x.password === p
+);
+
+      const errBox = document.getElementById("errBox");
+      if (!user) {
+        errBox.textContent = "පරිශීලක නාමය හෝ මුරපදය වැරදියි.";
+        errBox.style.display = "block";
+        return;
+      }
+      setSession(user);
+      window.location.href = user.role === "student" ? "student.html" : "admin.html";
+    });
+  </script>
+</body>
+</html>

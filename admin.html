@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard - ශ්‍රී මේධංකර දහම් පාසල</title>
+  <link id="appFavicon" rel="icon" type="image/jpeg" href="logo.jpeg" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  
+  <link rel="manifest" href="manifest.json">
+
+<meta name="theme-color" content="#720e1e">
+
+<meta name="apple-mobile-web-app-capable"
+      content="yes">
+
+<meta name="apple-mobile-web-app-status-bar-style"
+      content="default">
+
+<link rel="apple-touch-icon"
+      href="logo.jpeg">
+
+</head>
+
+<script>
+if ("serviceWorker" in navigator) {
+    navigator.serviceWorker
+        .register("./service-worker.js")
+        .catch(console.error);
+}
+</script>
+
+<body>
+  <div id="app"></div>
+  <script src="db.js"></script>
+  <script>
+    const session = getSession();
+    if (!session || session.role === "student") window.location.href = "index.html";
+
+    let db = loadDB();
+    setFavicon(db);
+    const isOwner = session.role === "owner";
+
+    const st = {
+      tab: "lookup",
+      lookupSid: "",
+      lookupYear: 2026,
+      lookupTerm: "පළමු වාරය",
+      editStudentProfile: false,
+      editMarkTerm: "පළමු වාරය",
+      delMarkKey: "",
+      delMarkStep: 0,
+      meYear: 2026,
+      meTerm: "පළමු වාරය",
+      meGrade: "6 ශ්‍රේණිය",
+      meSid: "",
+      meDays: 10,
+      meOff: 1000,
+      meAca: 75,
+      meNote: "",
+      rosterYear: 2026,
+      rosterGrade: "6 ශ්‍රේණිය",
+      sheetYear: 2026,
+      sheetGrade: "6 ශ්‍රේණිය",
+      sheetTerm: "පළමු වාරය",
+      includeRank: false,
+      pdfSid: "",
+      pdfYear: 2026,
+      customGrade: "6 ශ්‍රේණිය",
+      customFields: ["student_id", "full_name_si", "full_name_en", "name_initials", "dob", "address", "day_school"],
+      deleteStep: 0,
+      tdYear: 2026,
+      tdTerm: "පළමු වාරය",
+      notice: null
+    };
+
+    function notify(text, kind = "ok") { st.notice = { text, kind }; render(); }
+
+    function stuDisplayName(s) {
+      return (s && (s.full_name_si || s.full_name_en || s.name_initials)) || "";
+    }
+
+    function normalizeGrade(val) {
+      const raw = String(val ?? "").trim();
+      if (!raw) return "1 ශ්‍රේණිය";
+      if (ALL_GRADES.includes(raw)) return raw;
+      const num = parseInt(raw, 10);
+      if (!isNaN(num) && num >= 1 && num <= ALL_GRADES.length) {
+        return ALL_GRADES[num - 1];
+      }
+      return "1 ශ්‍රේණිය";
+    }
+
+    function render() {
+      const tabs = [
+        ["lookup", "ශිෂ්‍ය වාර්තාව"],
+        ["marks", "ලකුණු ඇතුළත් කිරීම"],
+        ["students", "නව සිසුන්"],
+        ["grades", "ශ්‍රේණි සාරාංශය"],
+        ["marksheet", "ලකුණු පත්‍රය"],
+        ["days", "දින සැකසුම්"],
+        ["reports", "PDF සහ වාර්තා"],
+        ...(isOwner ? [["owner", "හිමිකරු පැනලය"]] : [])
+      ];
+      document.getElementById("app").innerHTML = `
+        <div class="top-banner">
+          <div class="brand">${logoHTML(db, 58)}<div><h1 style="font-family: 'FM Basuru', serif; font-size: 28px; font-weight: 500; line-height: 1.3;"> fïOxlr oyï mdi, - lkxfl</h1><p>${esc(session.display_name)} | ${isOwner ? "හිමිකරු (Owner)" : "පරිපාලක (Admin)"}</p></div></div>
+          <button class="btn btn-gold" onclick="logout()">පිටවන්න (Logout)</button>
+        </div>
+        <div class="container">
+          ${st.notice ? `<div class="msg msg-${st.notice.kind}">${esc(st.notice.text)}</div>` : ""}
+          <div class="tabs">${tabs.map(([id, lbl]) => `<button class="tab-btn ${st.tab === id ? "active" : ""}" onclick="st.tab='${id}';st.notice=null;render();">${lbl}</button>`).join("")}</div>
+          ${st.tab === "lookup" ? renderLookup() : ""}
+          ${st.tab === "marks" ? renderMarks() : ""}
+          ${st.tab === "students" ? renderStudents() : ""}
+          ${st.tab === "grades" ? renderGradeSummary() : ""}
+          ${st.tab === "marksheet" ? renderMarkSheet() : ""}
+          ${st.tab === "days" ? renderTermDays() : ""}
+          ${st.tab === "reports" ? renderReports() : ""}
+          ${st.tab === "owner" && isOwner ? renderOwner() : ""}
+        </div>`;
+      if (st.tab === "marks") updateLiveCalc();
+    }
+
+    function renderLookup() {
+      const stu = st.lookupSid ? db.students.find(s => s.student_id === st.lookupSid) : null;
+      const stuMarks = stu ? db.marks.filter(m => m.student_id === stu.student_id) : [];
+      const years = stu ? [...new Set([st.lookupYear, ...stuMarks.map(m => Number(m.year))])].sort((a, b) => a - b) : [];
+      const yearMarks = stu ? stuMarks.filter(m => Number(m.year) === Number(st.lookupYear)) : [];
+      const editRow = stu ? yearMarks.find(m => m.term === st.editMarkTerm) : null;
+
+      return `
+        <form class="card" onsubmit="doLookup(event)">
+          <div class="card-title">ශිෂ්‍ය වාර්තාව සෙවීම (Enter Click මගින් සෙවිය හැක)</div>
+          <div class="grid">
+            <div><label>ශිෂ්‍ය අංකය</label><input id="inLookupSid" value="${esc(st.lookupSid)}" placeholder="00000" /></div>
+            <div><label>වර්ෂය</label><input id="inLookupYear" type="number" value="${st.lookupYear}" onchange="st.lookupYear=Number(this.value);render();" /></div>
+            <div style="align-self:end;"><button type="submit" class="btn btn-maroon">සොයන්න</button></div>
+          </div>
+        </form>
+        ${stu ? `
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+              <div class="card-title" style="margin:0;border:none;padding:0;">ශිෂ්‍ය වාර්තාව: ${esc(stuDisplayName(stu))} (${esc(stu.student_id)})</div>
+              ${!st.editStudentProfile
+                ? `<button class="btn btn-gold" onclick="st.editStudentProfile=true;render();">විස්තර සංස්කරණය (Edit)</button>`
+                : `<div class="row-actions" style="margin:0;">
+                     <button class="btn btn-maroon" onclick="saveAdminStudentProfile('${esc(stu.student_id)}')">සුරකින්න</button>
+                     <button class="btn btn-muted" onclick="st.editStudentProfile=false;render();">අවලංගු</button>
+                   </div>`}
+            </div>
+
+            <div class="grid-2" style="align-items:start;">
+              <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;">
+                <div style="display:flex;flex-direction:column;gap:8px;align-items:center;">
+                  ${stu.photoDataUrl
+                    ? `<img src="${esc(stu.photoDataUrl)}" class="photo-box" />`
+                    : `<div class="photo-box" style="display:flex;align-items:center;justify-content:center;color:#777;font-size:0.85rem;text-align:center;">ඡායාරූපයක් නැත</div>`}
+                  <label class="btn btn-muted" style="padding:6px 10px;font-size:0.8rem;margin:0;">
+                    ඡායාරූපය වෙනස් කරන්න
+                    <input type="file" accept="image/*" style="display:none;" onchange="uploadStudentPhoto('${esc(stu.student_id)}', this)" />
+                  </label>
+                  ${stu.photoDataUrl ? `<button class="btn btn-danger" style="padding:5px 10px;font-size:0.78rem;" onclick="removeStudentPhoto('${esc(stu.student_id)}')">ඉවත් කරන්න</button>` : ""}
+                </div>
+                ${!st.editStudentProfile ? `
+                  <div>
+                    <p><b>ශිෂ්‍ය අනන්‍යතා අංකය:</b> ${esc(stu.student_id)}</p>
+                    <p><b>සම්පූර්ණ නම (සිංහල):</b> ${esc(stu.full_name_si || "-")}</p>
+                    <p><b>සම්පූර්ණ නම (ඉංග්‍රීසි):</b> ${esc(stu.full_name_en || "-")}</p>
+                    <p><b>මුලකුරු සමඟ නම:</b> ${esc(stu.name_initials || "-")}</p>
+                    <p><b>වත්මන් ශ්‍රේණිය (${st.lookupYear}):</b> ${esc(getGradeForYear(stu, st.lookupYear))}</p>
+                  </div>` : `
+                  <div class="grid" style="flex:1;min-width:240px;">
+                    <div><label>ශිෂ්‍ය අංකය (Admin Edit)</label><input id="ae_sid" value="${esc(stu.student_id)}" /></div>
+                    <div><label>සම්පූර්ණ නම (සිංහල)*</label><input id="ae_si" value="${esc(stu.full_name_si || "")}" /></div>
+                    <div><label>සම්පූර්ණ නම (ඉංග්‍රීසි)</label><input id="ae_en" value="${esc(stu.full_name_en || "")}" /></div>
+                    <div><label>මුලකුරු සමඟ නම</label><input id="ae_init" value="${esc(stu.name_initials || "")}" /></div>
+                    <div><label>වත්මන් ශ්‍රේණිය</label><select id="ae_grade">${gradeOptions(stu.current_grade || "1 ශ්‍රේණිය")}</select></div>
+                  </div>`}
+              </div>
+
+              ${!st.editStudentProfile ? `
+                <div>
+                  <p><b>උපන්දිනය:</b> ${esc(stu.dob || "-")}</p>
+                  <p><b>ඇතුළත් වූ දිනය:</b> ${esc(stu.admission_date || "-")}</p>
+                  <p><b>පාසල:</b> ${esc(stu.day_school || "-")}</p>
+                  <p><b>ලිපිනය:</b> ${esc(stu.address || "-")}</p>
+                </div>` : `
+                <div class="grid">
+                  <div><label>උපන්දිනය</label><input id="ae_dob" type="date" value="${esc(stu.dob || "")}" /></div>
+                  <div><label>ඇතුළත් වූ දිනය</label><input id="ae_adm" type="date" value="${esc(stu.admission_date || "")}" /></div>
+                  <div><label>පාසල</label><input id="ae_sch" value="${esc(stu.day_school || "")}" /></div>
+                  <div><label>ලිපිනය</label><input id="ae_addr" value="${esc(stu.address || "")}" /></div>
+                </div>`}
+            </div>
+
+            ${!st.editStudentProfile ? `
+              <div style="border-top:1px solid #eee4d8;margin-top:12px;padding-top:10px;font-size:0.9rem;">
+                <p><b>පියා / භාරකරු:</b> ${esc(stu.father_name || "-")} | දුර: ${esc(stu.father_phone || "-")} | WhatsApp: ${esc(stu.father_whatsapp || "-")} | රැකියාව: ${esc(stu.father_job || "-")}</p>
+                <p><b>මව / භාරකරු:</b> ${esc(stu.mother_name || "-")} | දුර: ${esc(stu.mother_phone || "-")} | WhatsApp: ${esc(stu.mother_whatsapp || "-")} | රැකියාව: ${esc(stu.mother_job || "-")}</p>
+              </div>` : `
+              <div class="grid" style="border-top:1px solid #eee4d8;margin-top:14px;padding-top:12px;">
+                <div><label>පියා / භාරකරු නම</label><input id="ae_fn" value="${esc(stu.father_name || "")}" /></div>
+                <div><label>පියා දුරකථන</label><input id="ae_fp" value="${esc(stu.father_phone || "")}" /></div>
+                <div><label>පියා WhatsApp</label><input id="ae_fw" value="${esc(stu.father_whatsapp || "")}" /></div>
+                <div><label>පියා රැකියාව</label><input id="ae_fj" value="${esc(stu.father_job || "")}" /></div>
+                <div><label>මව / භාරකරු නම</label><input id="ae_mn" value="${esc(stu.mother_name || "")}" /></div>
+                <div><label>මව දුරකථන</label><input id="ae_mp" value="${esc(stu.mother_phone || "")}" /></div>
+                <div><label>මව WhatsApp</label><input id="ae_mw" value="${esc(stu.mother_whatsapp || "")}" /></div>
+                <div><label>මව රැකියාව</label><input id="ae_mj" value="${esc(stu.mother_job || "")}" /></div>
+              </div>`}
+          </div>
+
+          <div class="card">
+            <div class="card-title">ශ්‍රේණි සහ වර්ෂ අනුව ප්‍රගති වාර්තාව (වාර්ෂික සාමාන්‍යය සහ වාර විස්තර)</div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>වර්ෂය</th><th>ශ්‍රේණිය</th><th>වාර ගණන</th><th>පැමිණීම සාමාන්‍යය</th><th>පූජා ද්‍රව්‍ය සාමාන්‍යය</th><th>අධ්‍යයන සාමාන්‍යය</th><th>වාර්ෂික සාමාන්‍යය (100න්)</th></tr>
+                </thead>
+                <tbody>
+                  ${years.map(y => {
+                    const ys = getYearlySummary(db, stu.student_id, y);
+                    return `<tr><td>${y}</td><td>${esc(getGradeForYear(stu, y))}</td><td>${ys.count}</td><td>${ys.attAvg}</td><td>${ys.offAvg}</td><td>${ys.acaAvg}</td><td><b>${ys.avg}</b></td></tr>`;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="grid" style="max-width:300px;margin:16px 0 10px;">
+              <div><label>වාර විස්තර බැලීමට වර්ෂය</label><select onchange="st.lookupYear=Number(this.value);render();">${years.map(y => `<option value="${y}" ${y===st.lookupYear?"selected":""}>${y}</option>`).join("")}</select></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>ශ්‍රේණිය</th><th>වාරය</th><th>පැමිණි දින</th><th>පැමිණීම (100)</th><th>පූජා මුළු</th><th>පූජා ලකුණ (100)</th><th>අධ්‍යයන (100)</th><th>මුළු ලකුණු (300)</th><th>ප්‍රතිශතය (100)</th></tr>
+                </thead>
+                <tbody>
+                  ${yearMarks.map(m => `<tr><td>${esc(m.grade)}</td><td>${esc(m.term)}</td><td>${m.days_attended}</td><td>${m.attendance_mark}</td><td>${m.offering_raw}</td><td>${m.offering_mark}</td><td>${m.academic_mark}</td><td>${m.total_300}</td><td><b>${m.total_100}</b></td></tr>`).join("") || `<tr><td colspan="9">මෙම වර්ෂයට ලකුණු නොමැත.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+            <div class="row-actions" style="margin-top:14px;">
+              <button class="btn btn-gold" onclick="exportSingleStudentPDF(db, db.students.find(x=>x.student_id==='${esc(stu.student_id)}'), ${st.lookupYear})">තනි ශිෂ්‍ය PDF වාර්තාව</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">පරිපාලක ලකුණු සංස්කරණය (තෝරාගත් වාරයේ ලකුණු වෙනස් කිරීම)</div>
+            <div class="grid">
+              <div><label>වාරය</label><select onchange="st.editMarkTerm=this.value;render();">${termOptions(st.editMarkTerm)}</select></div>
+              <div><label>පැමිණි දින</label><input id="emDays" type="number" value="${editRow ? editRow.days_attended : 0}" /></div>
+              <div><label>පූජා ද්‍රව්‍ය මුළු ලකුණු</label><input id="emOff" type="number" value="${editRow ? editRow.offering_raw : 0}" /></div>
+              <div><label>අධ්‍යයන ලකුණ</label><input id="emAca" type="number" value="${editRow ? editRow.academic_mark : 0}" /></div>
+              <div style="align-self:end;"><button class="btn btn-maroon" onclick="updateMarkRow('${esc(stu.student_id)}')">ලකුණු යාවත්කාලීන</button></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">වැරදි හෝ අතිරික්ත ලකුණු පේළියක් මකා දැමීම</div>
+            ${stuMarks.length === 0 ? `<p>මකා දැමීමට ලකුණු පේළි නොමැත.</p>` : `
+              <div class="grid">
+                <div>
+                  <label>ලකුණු පේළිය තෝරන්න</label>
+                  <select id="delMarkSelect" onchange="st.delMarkKey=this.value;st.delMarkStep=0;render();">
+                    ${stuMarks.map(m => {
+                      const k = `${m.student_id}||${m.year}||${m.term}`;
+                      return `<option value="${esc(k)}" ${st.delMarkKey===k?"selected":""}>${m.year} | ${esc(m.grade)} | ${esc(m.term)} | මුළු: ${m.total_100}/100</option>`;
+                    }).join("")}
+                  </select>
+                </div>
+                <div style="align-self:end;display:flex;gap:8px;flex-wrap:wrap;">
+                  ${st.delMarkStep === 0
+                    ? `<button class="btn btn-warn" onclick="st.delMarkKey=document.getElementById('delMarkSelect').value;st.delMarkStep=1;render();">පේළිය මකන්න (Step 1)</button>`
+                    : `<button class="btn btn-danger" onclick="confirmDeleteMarkRow()">ස්ථිරවම මකන්න (Step 2)</button>
+                       <button class="btn btn-muted" onclick="st.delMarkStep=0;render();">අවලංගු</button>`}
+                </div>
+              </div>`}
+          </div>
+
+          <div class="danger-zone">
+            <b>ශිෂ්‍ය ගිණුම ඉවත් කිරීම:</b> &nbsp;
+            ${st.deleteStep === 0
+              ? `<button class="btn btn-warn" onclick="st.deleteStep=1;render();">ශිෂ්‍ය ගිණුම මකන්න (Step 1)</button>`
+              : `<button class="btn btn-danger" onclick="deleteStudent('${esc(stu.student_id)}')">ස්ථිරවම මකන්න (Step 2)</button>
+                 <button class="btn btn-muted" onclick="st.deleteStep=0;render();">අවලංගු කරන්න</button>`}
+          </div>` : ""}`;
+    }
+
+    function uploadStudentPhoto(sid, input) {
+      const f = input.files[0]; if (!f) return;
+      const stu = db.students.find(s => s.student_id === sid); if (!stu) return;
+      const r = new FileReader();
+      r.onload = () => { stu.photoDataUrl = r.result; saveDB(db); notify(`${sid} ශිෂ්‍යයාගේ ඡායාරූපය යාවත්කාලීන විය.`); };
+      r.readAsDataURL(f);
+    }
+
+    function removeStudentPhoto(sid) {
+      const stu = db.students.find(s => s.student_id === sid); if (!stu) return;
+      stu.photoDataUrl = ""; saveDB(db); notify(`${sid} ශිෂ්‍යයාගේ ඡායාරූපය ඉවත් කරන ලදී.`, "warn");
+    }
+
+    function saveAdminStudentProfile(oldSid) {
+      const stu = db.students.find(s => s.student_id === oldSid); if (!stu) return;
+      const newSid = document.getElementById("ae_sid").value.trim();
+      const nameSi = document.getElementById("ae_si").value.trim();
+      const nameEn = document.getElementById("ae_en").value.trim().toUpperCase();
+      if (!newSid || (!nameSi && !nameEn)) return notify("ශිෂ්‍ය අංකය සහ නම අනිවාර්යයි.", "err");
+      if (newSid !== oldSid && db.students.some(s => s.student_id === newSid)) {
+        return notify("එම ශිෂ්‍ය අංකය දැනටමත් වෙනත් ශිෂ්‍යයෙකුට ඇත.", "err");
+      }
+
+      stu.student_id = newSid;
+      stu.full_name_si = nameSi;
+      stu.full_name_en = nameEn;
+      stu.name_initials = document.getElementById("ae_init").value.trim();
+      stu.current_grade = document.getElementById("ae_grade").value;
+      stu.dob = document.getElementById("ae_dob").value;
+      stu.admission_date = document.getElementById("ae_adm").value;
+      stu.day_school = document.getElementById("ae_sch").value.trim();
+      stu.address = document.getElementById("ae_addr").value.trim();
+      stu.father_name = document.getElementById("ae_fn").value.trim();
+      stu.father_phone = document.getElementById("ae_fp").value.trim();
+      stu.father_whatsapp = document.getElementById("ae_fw").value.trim();
+      stu.father_job = document.getElementById("ae_fj").value.trim();
+      stu.mother_name = document.getElementById("ae_mn").value.trim();
+      stu.mother_phone = document.getElementById("ae_mp").value.trim();
+      stu.mother_whatsapp = document.getElementById("ae_mw").value.trim();
+      stu.mother_job = document.getElementById("ae_mj").value.trim();
+
+      if (newSid !== oldSid) {
+        db.users.forEach(u => {
+          if (u.student_id === oldSid) {
+            u.student_id = newSid;
+            u.display_name = stuDisplayName(stu);
+            if (u.username === oldSid) { u.username = newSid; u.password = newSid; }
+          }
+        });
+        db.marks.forEach(m => { if (m.student_id === oldSid) m.student_id = newSid; });
+        st.lookupSid = newSid;
+      } else {
+        db.users.forEach(u => { if (u.student_id === newSid) u.display_name = stuDisplayName(stu); });
+      }
+
+      st.editStudentProfile = false;
+      saveDB(db);
+      notify(`${newSid} ශිෂ්‍ය විස්තර සුරකින ලදී.`);
+    }
+
+    function renderMarks() {
+      const dh = getDaysHeld(db, st.meYear, st.meTerm);
+      const odh = getOfferingDaysHeld(db, st.meYear, st.meTerm);
+      const stu = st.meSid ? db.students.find(s => s.student_id === st.meSid) : null;
+      return `
+        <div class="card">
+          <div class="card-title">ලකුණු ඇතුළත් කිරීම (පැවති දින: ${dh} | පූජා ගණනය දින: ${odh})</div>
+          <div class="grid">
+            <div><label>වර්ෂය</label><input id="meYear" type="number" value="${st.meYear}" onchange="st.meYear=Number(this.value);render();" /></div>
+            <div><label>වාරය</label><select id="meTerm" onchange="st.meTerm=this.value;render();">${termOptions(st.meTerm)}</select></div>
+            <div><label>ශ්‍රේණිය</label><select id="meGrade" onchange="st.meGrade=this.value;render();">${gradeOptions(st.meGrade)}</select></div>
+          </div>
+          <form class="grid" style="margin-top:14px;" onsubmit="findMarkStudent(event)">
+            <div><label>ශිෂ්‍ය අංකය (Enter ඔබන්න)</label><input id="meSidInput" value="${esc(st.meSid)}" placeholder="00000" /></div>
+            <div style="align-self:end;"><button type="submit" class="btn btn-maroon">ශිෂ්‍යයා සොයන්න</button></div>
+          </form>
+          ${stu ? `
+            <div class="msg msg-ok" style="margin-top:14px;">
+              <b>${esc(stuDisplayName(stu))}</b> (${esc(stu.student_id)}) | ශ්‍රේණිය (${st.meYear}): <b>${esc(getGradeForYear(stu, st.meYear))}</b> | පාසල: ${esc(stu.day_school || "-")}
+            </div>
+            <div class="grid" style="margin-top:14px;">
+              <div><label>පැමිණි දින (උපරිම ${dh})</label><input id="meDays" type="number" value="${st.meDays}" oninput="updateLiveCalc()" /></div>
+              <div><label>පූජා ද්‍රව්‍ය මුළු ලකුණු (දින ${odh})</label><input id="meOff" type="number" value="${st.meOff}" oninput="updateLiveCalc()" /></div>
+              <div><label>අධ්‍යයන ලකුණ (100)</label><input id="meAca" type="number" value="${st.meAca}" oninput="updateLiveCalc()" /></div>
+              <div><label>ගුරු සටහන</label><input id="meNote" value="${esc(st.meNote)}" /></div>
+            </div>
+            <div id="liveCalcBox" class="calc-preview"></div>
+            <div class="row-actions"><button class="btn btn-maroon" onclick="saveMark('${esc(stu.student_id)}')">ලකුණු සුරකින්න</button></div>
+          ` : ""}
+        </div>
+
+        <div class="card">
+          <div class="card-title">Excel / CSV වාර ලකුණු උඩුගත කිරීම</div>
+          <p style="font-size:0.9rem;color:#555;">අනිවාර්ය තීරු: <b>student_id, days_attended, offering_raw, academic_mark</b> (විකල්ප: <b>teacher_note</b>)</p>
+          <div class="row-actions">
+            <input id="bulkMarksFile" type="file" accept=".csv,.xlsx,.xls" style="max-width:340px;" />
+            <button class="btn btn-gold" onclick="uploadBulkMarks()">උඩුගත කරන්න</button>
+            <button class="btn btn-muted" onclick="downloadMarksXLSX()">Sample Excel (.xlsx)</button>
+            <button class="btn btn-muted" onclick="downloadMarksCSV()">Sample CSV</button>
+          </div>
+        </div>`;
+    }
+
+    function updateLiveCalc() {
+      const box = document.getElementById("liveCalcBox");
+      if (!box) return;
+      const dh = getDaysHeld(db, st.meYear, st.meTerm);
+      const odh = getOfferingDaysHeld(db, st.meYear, st.meTerm);
+      const d = Number(document.getElementById("meDays")?.value || 0);
+      const o = Number(document.getElementById("meOff")?.value || 0);
+      const a = Number(document.getElementById("meAca")?.value || 0);
+      st.meDays = d; st.meOff = o; st.meAca = a;
+      const sc = calcScores(d, o, a, dh, odh);
+      box.innerHTML = `
+        <b>සජීවී ගණනය කිරීම (100න්):</b>
+        <div class="stats-grid" style="margin-top:8px;margin-bottom:0;">
+          <div class="stat-box"><div class="stat-lbl">පැමිණීම (දින ${dh})</div><div class="stat-val">${sc.attendance_mark}</div></div>
+          <div class="stat-box"><div class="stat-lbl">පූජා (දින ${odh})</div><div class="stat-val">${sc.offering_mark}</div></div>
+          <div class="stat-box"><div class="stat-lbl">අධ්‍යයන</div><div class="stat-val">${sc.academic_mark}</div></div>
+          <div class="stat-box"><div class="stat-lbl">මුළු ලකුණු (100)</div><div class="stat-val">${sc.total_100}</div></div>
+        </div>`;
+    }
+
+    function renderTermDays() {
+      const curDh = getDaysHeld(db, st.tdYear, st.tdTerm);
+      const curOdh = getOfferingDaysHeld(db, st.tdYear, st.tdTerm);
+      const sorted = [...db.termDays]
+        .filter(d => Number(d.year) >= 2026)
+        .sort((a, b) => Number(a.year) - Number(b.year) || TERMS.indexOf(a.term) - TERMS.indexOf(b.term));
+
+      return `
+        <div class="card">
+          <div class="card-title">දින සැකසුම් (2026 සිට පමණක් — පැවැත්වූ දින සහ පූජා ද්‍රව්‍ය ගණනය කරන දින)</div>
+          <div class="grid">
+            <div><label>වර්ෂය (2026+)</label><input id="tdYear" type="number" min="2026" value="${st.tdYear}" onchange="st.tdYear=Math.max(2026,Number(this.value)||2026);render();" /></div>
+            <div><label>වාරය</label><select id="tdTerm" onchange="st.tdTerm=this.value;render();">${termOptions(st.tdTerm)}</select></div>
+            <div><label>පැවැත්වූ දින (Attendance Days)</label><input id="tdHeld" type="number" min="1" value="${curDh}" /></div>
+            <div><label>පූජා ගණනය කරන දින (Offering Days)</label><input id="tdOff" type="number" min="1" value="${curOdh}" /></div>
+            <div style="align-self:end;"><button class="btn btn-maroon" onclick="saveTermDays()">සුරකින්න / යාවත්කාලීන</button></div>
+          </div>
+          <div class="row-actions" style="margin-top:16px;">
+            <input id="bulkDaysFile" type="file" accept=".csv,.xlsx,.xls" style="max-width:340px;" />
+            <button class="btn btn-gold" onclick="uploadBulkDays()">Excel / CSV උඩුගත කරන්න</button>
+            <button class="btn btn-muted" onclick="downloadDaysXLSX()">Sample Excel (.xlsx)</button>
+          </div>
+          <div class="table-wrap" style="margin-top:16px;">
+            <table>
+              <thead><tr><th>වර්ෂය</th><th>වාරය</th><th>පැවැත්වූ දින</th><th>පූජා ගණනය දින</th><th>ක්‍රියා</th></tr></thead>
+              <tbody>
+                ${sorted.map(d => `
+                  <tr>
+                    <td>${d.year}</td>
+                    <td>${esc(d.term)}</td>
+                    <td>${d.days_held}</td>
+                    <td>${d.offering_days_held}</td>
+                    <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button class="btn btn-gold" style="padding:4px 10px;font-size:0.8rem;" onclick="editTermDayRow(${d.year}, '${esc(d.term)}')">Edit</button>
+                      <button class="btn btn-danger" style="padding:4px 10px;font-size:0.8rem;" onclick="deleteTermDayRow(${d.year}, '${esc(d.term)}')">Delete</button>
+                    </td>
+                  </tr>
+                `).join("") || `<tr><td colspan="5">2026 සිට දින වාර්තා තවම ඇතුළත් කර නැත.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    function editTermDayRow(year, term) {
+      st.tdYear = Number(year);
+      st.tdTerm = term;
+      render();
+    }
+
+    function deleteTermDayRow(year, term) {
+      db.termDays = db.termDays.filter(d => !(Number(d.year) === Number(year) && d.term === term));
+      saveDB(db);
+      notify(`${year} ${term} දින වාර්තාව මකා දමන ලදී.`, "warn");
+    }
+
+    function saveTermDays() {
+      const y = Number(document.getElementById("tdYear").value);
+      if (!y || y < 2026) return notify("2026 හෝ ඊට පසු වර්ෂයක් ඇතුළත් කරන්න.", "err");
+      const t = document.getElementById("tdTerm").value;
+      const dh = Number(document.getElementById("tdHeld").value || 12);
+      const odh = Number(document.getElementById("tdOff").value || dh);
+      db.termDays = db.termDays.filter(d => !(Number(d.year) === y && d.term === t));
+      db.termDays.push({ year: y, term: t, days_held: dh, offering_days_held: odh });
+      saveDB(db);
+      notify(`${y} ${t} සඳහා දින සුරකින ලදී (පැවති දින: ${dh}, පූජා දින: ${odh}).`);
+    }
+
+    async function uploadBulkDays() {
+      const f = document.getElementById("bulkDaysFile").files[0];
+      if (!f) return notify("ගොනුවක් තෝරන්න.", "err");
+      try {
+        const rows = await readSpreadsheet(f);
+        let cnt = 0;
+        rows.forEach(r => {
+          const y = Number(r.year);
+          const t = String(r.term || "").trim();
+          const dh = Number(r.days_held || 0);
+          const odh = r.offering_days_held !== "" && r.offering_days_held != null ? Number(r.offering_days_held) : dh;
+          if (!y || y < 2026 || !t || !dh) return;
+          db.termDays = db.termDays.filter(d => !(Number(d.year) === y && d.term === t));
+          db.termDays.push({ year: y, term: t, days_held: dh, offering_days_held: odh });
+          cnt++;
+        });
+        saveDB(db);
+        notify(`2026+ දින වාර්තා ${cnt} ක් උඩුගත විය.`);
+      } catch (err) { notify(err.message, "err"); }
+    }
+
+    function downloadDaysXLSX() {
+      downloadExcelTemplate("term_days_sample.xlsx", "TermDays", [
+        { year: 2026, term: "පළමු වාරය", days_held: 12, offering_days_held: 10 },
+        { year: 2026, term: "දෙවන වාරය", days_held: 13, offering_days_held: 12 }
+      ]);
+    }
+
+    function renderStudents() {
+      return `
+        <div class="card">
+          <div class="card-title">නව ශිෂ්‍ය ගිණුමක් සෑදීම (පරිශීලක නාමය සහ මුරපදය = ශිෂ්‍ය අංකය)</div>
+          <div class="grid">
+            <div><label>ශිෂ්‍ය අංකය*</label><input id="nsId" placeholder="12SM202" /></div>
+            <div><label>සම්පූර්ණ නම (සිංහල)*</label><input id="nsSi" placeholder="ඒ. බී. නිමල් පෙරේරා" /></div>
+            <div><label>ආරම්භක ශ්‍රේණිය (විකල්ප)</label><select id="nsGrade">${gradeOptions("6 ශ්‍රේණිය")}</select></div>
+          </div>
+          <div class="row-actions"><button class="btn btn-maroon" onclick="addStudent()">ශිෂ්‍යයා එක් කරන්න</button></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Excel / CSV මගින් සිසුන් විශාල පිරිසක් ඇතුළත් කිරීම</div>
+          <p style="font-size:0.9rem;color:#555;">අනිවාර්ය තීරු: <b>student_id, full_name_si</b> | විකල්ප: <b>current_grade</b> (අංකයක් පමණි: 1, 2, ... 10, 11=අවසාන, 12=ආචාර්ය), <b>name_initials, day_school, address, full_name_en</b></p>
+          <div class="row-actions">
+            <input id="bulkStuFile" type="file" accept=".csv,.xlsx,.xls" style="max-width:340px;" />
+            <button class="btn btn-gold" onclick="uploadBulkStudents()">Excel / CSV උඩුගත කරන්න</button>
+            <button class="btn btn-muted" onclick="downloadStudentsXLSX()">Sample Excel (.xlsx)</button>
+          </div>
+        </div>`;
+    }
+
+    function renderGradeSummary() {
+      const gradeCounts = ALL_GRADES.map(g => ({
+        grade: g,
+        count: db.students.filter(s => getGradeForYear(s, st.rosterYear) === g).length
+      }));
+      const totalInYear = gradeCounts.reduce((sum, item) => sum + item.count, 0);
+      const roster = db.students.filter(s => getGradeForYear(s, st.rosterYear) === st.rosterGrade);
+
+      return `
+        <div class="card">
+          <div class="card-title">වර්ෂය අනුව ශ්‍රේණි සංඛ්‍යාලේඛන (2026 → 2027 ස්වයංක්‍රීය උසස්වීම)</div>
+          <div class="grid" style="max-width:260px;margin-bottom:14px;">
+            <div><label>වර්ෂය</label><input type="number" value="${st.rosterYear}" onchange="st.rosterYear=Number(this.value);st.sheetYear=Number(this.value);st.pdfYear=Number(this.value);render();" /></div>
+          </div>
+          <div class="stats-grid">
+            <div class="stat-box"><div class="stat-lbl">මුළු සිසුන් (${st.rosterYear})</div><div class="stat-val">${totalInYear}</div></div>
+            ${gradeCounts.map(item => `
+              <div class="stat-box">
+                <div class="stat-lbl">${esc(item.grade)}</div>
+                <div class="stat-val">${item.count}</div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">ශ්‍රේණිය අනුව ශිෂ්‍ය ලැයිස්තුව</div>
+          <div class="grid" style="max-width:300px;margin-bottom:14px;">
+            <div><label>ශ්‍රේණිය තෝරන්න</label><select onchange="st.rosterGrade=this.value;st.sheetGrade=this.value;st.customGrade=this.value;render();">${gradeOptions(st.rosterGrade)}</select></div>
+          </div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>ශිෂ්‍ය අංකය</th><th>නම</th><th>මුලකුරු</th><th>ශ්‍රේණිය (${st.rosterYear})</th><th>පාසල</th></tr></thead>
+            <tbody>${roster.map(s => `<tr><td>${esc(s.student_id)}</td><td>${esc(stuDisplayName(s))}</td><td>${esc(s.name_initials || "-")}</td><td>${esc(getGradeForYear(s, st.rosterYear))}</td><td>${esc(s.day_school || "-")}</td></tr>`).join("") || `<tr><td colspan="5">මෙම වර්ෂයේ මෙම ශ්‍රේණියේ සිසුන් නොමැත.</td></tr>`}</tbody>
+          </table></div>
+        </div>`;
+    }
+
+    function getMarkSheetRows() {
+      const students = db.students.filter(s => getGradeForYear(s, st.sheetYear) === st.sheetGrade);
+      const rows = students.map(s => {
+        const mark = db.marks.find(m => m.student_id === s.student_id && Number(m.year) === Number(st.sheetYear) && m.term === st.sheetTerm);
+        return {
+          student_id: s.student_id,
+          name: stuDisplayName(s),
+          attendance_mark: mark ? Number(mark.attendance_mark) : 0,
+          offering_mark: mark ? Number(mark.offering_mark) : 0,
+          academic_mark: mark ? Number(mark.academic_mark) : 0,
+          total_100: mark ? Number(mark.total_100) : 0,
+          hasMark: Boolean(mark)
+        };
+      });
+      const sorted = [...rows].sort((a, b) => b.total_100 - a.total_100 || a.student_id.localeCompare(b.student_id));
+      let rank = 0;
+      let prevScore = null;
+      sorted.forEach((r, idx) => {
+        if (!r.hasMark) { r.rank = "-"; return; }
+        if (prevScore === null || r.total_100 !== prevScore) { rank = idx + 1; prevScore = r.total_100; }
+        r.rank = rank;
+      });
+      return sorted;
+    }
+
+    function renderMarkSheet() {
+      const rows = getMarkSheetRows();
+      return `
+        <div class="card">
+          <div class="card-title">ශ්‍රේණි ලකුණු පත්‍රය (Mark Sheet)</div>
+          <div class="grid">
+            <div><label>වර්ෂය</label><input type="number" value="${st.sheetYear}" onchange="st.sheetYear=Number(this.value);render();" /></div>
+            <div><label>ශ්‍රේණිය</label><select onchange="st.sheetGrade=this.value;render();">${gradeOptions(st.sheetGrade)}</select></div>
+            <div><label>වාරය</label><select onchange="st.sheetTerm=this.value;render();">${termOptions(st.sheetTerm)}</select></div>
+            <div style="align-self:end;">
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" style="width:auto;" ${st.includeRank ? "checked" : ""} onchange="st.includeRank=this.checked;render();" />
+                ස්ථානය (Rank) ඇතුළත් කරන්න
+              </label>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-gold" onclick="genMarkSheetPDF()">ලකුණු පත්‍රය PDF ලෙස ගන්න</button>
+          </div>
+          <div class="table-wrap" style="margin-top:14px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>ශිෂ්‍ය අංකය</th><th>ශිෂ්‍යයාගේ නම</th><th>පැමිණීම (100)</th><th>පූජා (100)</th><th>අධ්‍යයන (100)</th><th>අවසන් ලකුණ (100)</th>
+                  ${st.includeRank ? "<th>ස්ථානය (Rank)</th>" : ""}
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map(r => `
+                  <tr>
+                    <td>${esc(r.student_id)}</td><td>${esc(r.name)}</td>
+                    <td>${r.hasMark ? r.attendance_mark : "-"}</td><td>${r.hasMark ? r.offering_mark : "-"}</td>
+                    <td>${r.hasMark ? r.academic_mark : "-"}</td><td><b>${r.hasMark ? r.total_100 : "-"}</b></td>
+                    ${st.includeRank ? `<td><b>${esc(r.rank)}</b></td>` : ""}
+                  </tr>
+                `).join("") || `<tr><td colspan="${st.includeRank ? 7 : 6}">මෙම ශ්‍රේණියේ සිසුන් නොමැත.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    function genMarkSheetPDF() {
+      const rows = getMarkSheetRows();
+      const tbl = `<table><thead><tr>
+        <th>ශිෂ්‍ය අංකය</th><th>ශිෂ්‍යයාගේ නම</th><th>පැමිණීම (100)</th><th>පූජා (100)</th><th>අධ්‍යයන (100)</th><th>අවසන් ලකුණ (100)</th>
+        ${st.includeRank ? "<th>ස්ථානය (Rank)</th>" : ""}
+      </tr></thead><tbody>
+        ${rows.map(r => `<tr>
+          <td>${esc(r.student_id)}</td><td>${esc(r.name)}</td>
+          <td>${r.hasMark ? r.attendance_mark : "-"}</td><td>${r.hasMark ? r.offering_mark : "-"}</td>
+          <td>${r.hasMark ? r.academic_mark : "-"}</td><td><b>${r.hasMark ? r.total_100 : "-"}</b></td>
+          ${st.includeRank ? `<td><b>${esc(r.rank)}</b></td>` : ""}
+        </tr>`).join("") || `<tr><td colspan="${st.includeRank ? 7 : 6}">ලකුණු වාර්තා නොමැත</td></tr>`}
+      </tbody></table>`;
+      openPrintableHTML(`${st.sheetGrade} - ${st.sheetTerm} ලකුණු පත්‍රය`, `වර්ෂය: ${st.sheetYear} | සිසුන්: ${rows.length}`, tbl);
+    }
+
+    function renderReports() {
+      return `
+        <div class="card">
+          <div class="card-title">තනි ශිෂ්‍ය ප්‍රගති වාර්තාව (PDF)</div>
+          <div class="grid" style="max-width:600px;">
+            <div><label>ශිෂ්‍ය අංකය</label><input id="pdfSidIn" value="${esc(st.pdfSid)}" placeholder="00000" /></div>
+            <div><label>වර්ෂය</label><input id="pdfYearIn" type="number" value="${st.pdfYear}" /></div>
+            <div style="align-self:end;"><button class="btn btn-maroon" onclick="genSinglePDF()">ශිෂ්‍ය PDF ලබාගන්න</button></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">අභිරුචි ක්ෂේත්‍ර සහිත පන්ති PDF වාර්තාව</div>
+          <div style="max-width:260px;margin-bottom:10px;">
+            <label>ශ්‍රේණිය</label>
+            <select onchange="st.customGrade=this.value;render();">${gradeOptions(st.customGrade)}</select>
+          </div>
+          <div class="checkbox-row">
+            ${Object.entries(FIELD_LABELS).map(([k, lbl]) => `<label><input type="checkbox" ${st.customFields.includes(k)?"checked":""} onchange="toggleField('${k}',this.checked)" /> ${esc(lbl)}</label>`).join("")}
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-gold" onclick="genCustomClassPDF()">පන්ති PDF ලබාගන්න</button>
+            <button class="btn btn-muted" onclick="genGradeSummaryPDF()">ශ්‍රේණි සංඛ්‍යා PDF</button>
+          </div>
+        </div>`;
+    }
+
+    function renderOwner() {
+      const thumbs = (db.slideshowImages || []).map((src, i) => `
+        <div class="slide-thumb"><img src="${src}" /><button onclick="removeSlide(${i})">ඉවත්</button></div>
+      `).join("");
+      const admins = db.users.filter(u => u.role === "admin");
+
+      return `
+        <div class="card">
+          <div class="card-title">පරිපාලක ගිණුම් කළමනාකරණය (Admin Accounts)</div>
+          <div class="grid" style="margin-bottom:14px;">
+            <div><label>පරිශීලක නාමය (Username)*</label><input id="naUser" placeholder="admin1" /></div>
+            <div><label>මුරපදය (Password)*</label><input id="naPass" type="password" placeholder="මුරපදය" /></div>
+            <div><label>පෙන්වන නම</label><input id="naName" placeholder="පරිපාලක ගුරුභවතා" /></div>
+            <div style="align-self:end;"><button class="btn btn-maroon" onclick="addAdmin()">Admin එක් කරන්න</button></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Username</th><th>නම</th><th>ක්‍රියා</th></tr></thead>
+              <tbody>
+                ${admins.map(a => `
+                  <tr>
+                    <td>${esc(a.username)}</td>
+                    <td>${esc(a.display_name || "-")}</td>
+                    <td><button class="btn btn-danger" style="padding:4px 10px;font-size:0.8rem;" onclick="deleteAdmin('${esc(a.username)}')">Delete</button></td>
+                  </tr>
+                `).join("") || `<tr><td colspan="3">Admin ගිණුම් නොමැත.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">ලාංඡනය (Logo) සහ Login පසුබිම් Slideshow ඡායාරූප</div>
+          <div class="grid-2">
+            <div><label>දහම් පාසල් ලාංඡනය උඩුගත කරන්න</label><input type="file" accept="image/*" onchange="uploadLogo(this)" /></div>
+            <div><label>Login Slideshow ඡායාරූපයක් එක් කරන්න</label><input type="file" accept="image/*" multiple onchange="uploadSlides(this)" /></div>
+          </div>
+          <div class="slide-thumb-grid">${thumbs || "<p style='color:#666;'>Slideshow ඡායාරූප තවම එක් කර නැත.</p>"}</div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">දත්ත Backup & Restore</div>
+          <div class="row-actions">
+            <button class="btn btn-muted" onclick="downloadBackup()">JSON Backup බාගන්න</button>
+            <button class="btn btn-muted" onclick="document.getElementById('rj').click()">JSON Restore</button>
+            <input id="rj" type="file" accept=".json" style="display:none;" onchange="restoreBackup(this)" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">මකා දැමූ ගිණුම් නැවත පිහිටුවීම (Trash)</div>
+          ${db.trash.length === 0 ? "<p>මකා දැමූ ගිණුම් නොමැත.</p>" : db.trash.map((t, i) => `
+            <div class="row-actions"><span>${esc(t.student.student_id)} - ${esc(stuDisplayName(t.student))}</span>
+            <button class="btn btn-maroon" onclick="restoreTrash(${i})">Restore</button></div>`).join("")}
+        </div>`;
+    }
+
+    function addAdmin() {
+      const username = document.getElementById("naUser").value.trim();
+      const password = document.getElementById("naPass").value;
+      const displayName = document.getElementById("naName").value.trim() || `Admin (${username})`;
+      if (!username || !password) return notify("Username සහ Password අනිවාර්යයි.", "err");
+      if (db.users.some(u => u.username === username)) return notify("එම Username දැනටමත් ඇත.", "err");
+      db.users.push({ username, password, role: "admin", display_name: displayName, student_id: null });
+      saveDB(db);
+      notify(`Admin ගිණුම (${username}) සාදන ලදී.`);
+    }
+
+    function deleteAdmin(username) {
+      db.users = db.users.filter(u => !(u.role === "admin" && u.username === username));
+      saveDB(db);
+      notify(`Admin ගිණුම (${username}) මකා දමන ලදී.`, "warn");
+    }
+
+    function doLookup(e) {
+      e.preventDefault();
+      const sid = document.getElementById("inLookupSid").value.trim();
+      st.lookupYear = Number(document.getElementById("inLookupYear").value);
+      if (!db.students.some(s => s.student_id === sid)) return notify("ශිෂ්‍ය අංකය හමු නොවීය.", "err");
+      st.lookupSid = sid; st.deleteStep = 0; st.delMarkStep = 0; st.editStudentProfile = false; render();
+    }
+
+    function updateMarkRow(sid) {
+      const term = st.editMarkTerm;
+      const stu = db.students.find(s => s.student_id === sid);
+      const dh = getDaysHeld(db, st.lookupYear, term);
+      const odh = getOfferingDaysHeld(db, st.lookupYear, term);
+      const d = Number(document.getElementById("emDays").value || 0);
+      const o = Number(document.getElementById("emOff").value || 0);
+      const a = Number(document.getElementById("emAca").value || 0);
+      const sc = calcScores(d, o, a, dh, odh);
+      const grade = getGradeForYear(stu, st.lookupYear);
+      db.marks = db.marks.filter(m => !(m.student_id === sid && Number(m.year) === Number(st.lookupYear) && m.term === term));
+      db.marks.push({ student_id: sid, year: st.lookupYear, grade, term, days_attended: d, offering_raw: o, ...sc, teacher_note: "", updated_at: new Date().toISOString() });
+      saveDB(db);
+      notify(`${st.lookupYear} ${term} ලකුණු යාවත්කාලීන කරන ලදී.`);
+    }
+
+    function confirmDeleteMarkRow() {
+      const key = st.delMarkKey || document.getElementById("delMarkSelect")?.value || "";
+      const [sid, yr, term] = key.split("||");
+      if (!sid) return;
+      db.marks = db.marks.filter(m => !(m.student_id === sid && Number(m.year) === Number(yr) && m.term === term));
+      st.delMarkStep = 0; st.delMarkKey = ""; saveDB(db);
+      notify(`${yr} ${term} ලකුණු පේළිය මකා දමන ලදී.`, "warn");
+    }
+
+    function findMarkStudent(e) {
+      e.preventDefault();
+      const sid = document.getElementById("meSidInput").value.trim();
+      if (!db.students.some(s => s.student_id === sid)) return notify("එම ශිෂ්‍ය අංකය හමු නොවීය.", "err");
+      st.meSid = sid; render();
+    }
+
+    function saveMark(sid) {
+      const dh = getDaysHeld(db, st.meYear, st.meTerm);
+      const odh = getOfferingDaysHeld(db, st.meYear, st.meTerm);
+      const d = Number(document.getElementById("meDays").value || 0);
+      const o = Number(document.getElementById("meOff").value || 0);
+      const a = Number(document.getElementById("meAca").value || 0);
+      const note = document.getElementById("meNote").value.trim();
+      const sc = calcScores(d, o, a, dh, odh);
+      db.marks = db.marks.filter(m => !(m.student_id === sid && Number(m.year) === Number(st.meYear) && m.term === st.meTerm));
+      db.marks.push({ student_id: sid, year: st.meYear, grade: st.meGrade, term: st.meTerm, days_attended: d, offering_raw: o, ...sc, teacher_note: note, updated_at: new Date().toISOString() });
+      saveDB(db);
+      notify(`${sid} ශිෂ්‍යයාගේ ලකුණු සුරකින ලදී.`);
+    }
+
+    async function uploadBulkMarks() {
+      const f = document.getElementById("bulkMarksFile").files[0];
+      if (!f) return notify("ගොනුවක් තෝරන්න.", "err");
+      try {
+        const rows = await readSpreadsheet(f);
+        const dh = getDaysHeld(db, st.meYear, st.meTerm);
+        const odh = getOfferingDaysHeld(db, st.meYear, st.meTerm);
+        let cnt = 0;
+        rows.forEach(r => {
+          const sid = String(r.student_id || "").trim();
+          if (!sid || !db.students.some(s => s.student_id === sid)) return;
+          const sc = calcScores(r.days_attended, r.offering_raw, r.academic_mark, dh, odh);
+          db.marks = db.marks.filter(m => !(m.student_id === sid && Number(m.year) === Number(st.meYear) && m.term === st.meTerm));
+          db.marks.push({ student_id: sid, year: st.meYear, grade: st.meGrade, term: st.meTerm, days_attended: Number(r.days_attended || 0), offering_raw: Number(r.offering_raw || 0), ...sc, teacher_note: String(r.teacher_note || ""), updated_at: new Date().toISOString() });
+          cnt++;
+        });
+        saveDB(db);
+        notify(`සිසුන් ${cnt} දෙනෙකුගේ ලකුණු උඩුගත විය.`);
+      } catch (err) { notify(err.message, "err"); }
+    }
+
+    function downloadMarksXLSX() {
+      downloadExcelTemplate("marks_sample.xlsx", "Marks", [
+        { student_id: "00000", days_attended: 11, offering_raw: 1200, academic_mark: 88, teacher_note: "යහපත්" }
+      ]);
+    }
+    function downloadMarksCSV() {
+      const csv = "student_id,days_attended,offering_raw,academic_mark,teacher_note\n00000,11,1200,88,යහපත්\n";
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+      a.download = "marks_sample.csv"; a.click();
+    }
+
+    function ensureStudentLogin(sid, displayName) {
+      db.users = db.users.filter(u => !(u.role === "student" && u.student_id === sid));
+      db.users.push({ username: sid, password: sid, role: "student", display_name: displayName, student_id: sid });
+    }
+
+    function addStudent() {
+      const sid = document.getElementById("nsId").value.trim();
+      const nameSi = document.getElementById("nsSi").value.trim();
+      if (!sid || !nameSi) return notify("ශිෂ්‍ය අංකය සහ සිංහල නම අනිවාර්යයි.", "err");
+      if (db.students.some(s => s.student_id === sid)) return notify("එම අංකය දැනටමත් ඇත.", "err");
+      const grade = document.getElementById("nsGrade").value;
+      db.students.push({
+        student_id: sid, full_name_en: "", name_initials: "",
+        full_name_si: nameSi, dob: "", admission_date: new Date().toISOString().slice(0, 10),
+        base_year: 2026, start_grade: grade, current_grade: grade,
+        address: "", day_school: "",
+        father_name: "", father_phone: "", father_whatsapp: "", father_job: "",
+        mother_name: "", mother_phone: "", mother_whatsapp: "", mother_job: "", photoDataUrl: ""
+      });
+      ensureStudentLogin(sid, nameSi);
+      saveDB(db);
+      notify(`${sid} ශිෂ්‍ය ගිණුම සහ පිවිසුම් විස්තර (User/Pass: ${sid}) සාදන ලදී.`);
+    }
+
+    async function uploadBulkStudents() {
+      const f = document.getElementById("bulkStuFile").files[0];
+      if (!f) return notify("ගොනුවක් තෝරන්න.", "err");
+      try {
+        const rows = await readSpreadsheet(f);
+        let cnt = 0;
+        rows.forEach(r => {
+          const sid = String(r.student_id || "").trim();
+          const nameSi = String(r.full_name_si || "").trim();
+          const nameEn = String(r.full_name_en || "").trim().toUpperCase();
+          if (!sid || (!nameSi && !nameEn) || db.students.some(s => s.student_id === sid)) return;
+          const grade = normalizeGrade(r.current_grade);
+          const displayName = nameSi || nameEn;
+          db.students.push({
+            student_id: sid, full_name_en: nameEn, name_initials: String(r.name_initials || ""),
+            full_name_si: nameSi, dob: "", admission_date: new Date().toISOString().slice(0, 10),
+            base_year: 2026, start_grade: grade, current_grade: grade,
+            address: String(r.address || ""), day_school: String(r.day_school || ""),
+            father_name: "", father_phone: "", father_whatsapp: "", father_job: "",
+            mother_name: "", mother_phone: "", mother_whatsapp: "", mother_job: "", photoDataUrl: ""
+          });
+          ensureStudentLogin(sid, displayName);
+          cnt++;
+        });
+        saveDB(db);
+        notify(`සිසුන් ${cnt} දෙනෙකු සහ ඔවුන්ගේ පිවිසුම් ගිණුම් එක් කරන ලදී.`);
+      } catch (err) { notify(err.message, "err"); }
+    }
+
+    function downloadStudentsXLSX() {
+      downloadExcelTemplate("students_sample.xlsx", "Students", [
+        { student_id: "12SM202", full_name_si: "ඒ. බී. නිමල් පෙරේරා", current_grade: 6, name_initials: "ඒ. බී. නිමල්", day_school: "කනංකේ මහා විද්‍යාලය", address: "කනංකේ" }
+      ]);
+    }
+
+    function deleteStudent(sid) {
+      const stu = db.students.find(s => s.student_id === sid);
+      if (!stu) return;
+      db.trash.push({ student: stu, users: db.users.filter(u => u.student_id === sid), marks: db.marks.filter(m => m.student_id === sid) });
+      db.students = db.students.filter(s => s.student_id !== sid);
+      db.users = db.users.filter(u => u.student_id !== sid);
+      db.marks = db.marks.filter(m => m.student_id !== sid);
+      st.lookupSid = ""; st.deleteStep = 0; saveDB(db);
+      notify("ශිෂ්‍ය ගිණුම Trash වෙත ගෙන යන ලදී.", "warn");
+    }
+
+    function restoreTrash(i) {
+      const it = db.trash[i]; if (!it) return;
+      db.students.push(it.student); db.users.push(...it.users); db.marks.push(...it.marks);
+      db.trash.splice(i, 1); saveDB(db); notify("ගිණුම නැවත පිහිටුවන ලදී.");
+    }
+
+    function genSinglePDF() {
+      const sid = document.getElementById("pdfSidIn").value.trim();
+      const yr = Number(document.getElementById("pdfYearIn").value);
+      const stu = db.students.find(s => s.student_id === sid);
+      if (!stu) return notify("ශිෂ්‍ය අංකය හමු නොවීය.", "err");
+      exportSingleStudentPDF(db, stu, yr);
+    }
+
+    function toggleField(k, c) {
+      if (c && !st.customFields.includes(k)) st.customFields.push(k);
+      if (!c) st.customFields = st.customFields.filter(x => x !== k);
+    }
+
+    function genCustomClassPDF() {
+      const fields = st.customFields.length ? st.customFields : ["student_id", "full_name_si"];
+      const roster = db.students.filter(s => getGradeForYear(s, st.rosterYear) === st.customGrade);
+      const tbl = `<table><thead><tr>${fields.map(f => `<th>${esc(FIELD_LABELS[f] || f)}</th>`).join("")}</tr></thead>
+        <tbody>${roster.map(s => `<tr>${fields.map(f => `<td>${esc(s[f] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+      openPrintableHTML(`${st.customGrade} - ශිෂ්‍ය තොරතුරු`, `වර්ෂය: ${st.rosterYear} | මුළු සිසුන්: ${roster.length}`, tbl);
+    }
+
+    function genGradeSummaryPDF() {
+      const rows = ALL_GRADES.map(g => {
+        const cnt = db.students.filter(s => getGradeForYear(s, st.rosterYear) === g).length;
+        return `<tr><td>${esc(g)}</td><td><b>${cnt}</b></td></tr>`;
+      }).join("");
+      const total = db.students.length;
+      const tbl = `<table><thead><tr><th>ශ්‍රේණිය</th><th>ශිෂ්‍ය සංඛ්‍යාව</th></tr></thead><tbody>${rows}<tr><td><b>මුළු ශිෂ්‍ය සංඛ්‍යාව</b></td><td><b>${total}</b></td></tr></tbody></table>`;
+      openPrintableHTML(`ශ්‍රේණි අනුව ශිෂ්‍ය සංඛ්‍යාව (${st.rosterYear})`, `ස්වයංක්‍රීය වාර්ෂික ශ්‍රේණි උසස්වීම අනුව`, tbl);
+    }
+
+    function uploadLogo(input) {
+      const f = input.files[0]; if (!f) return;
+      const r = new FileReader();
+      r.onload = () => { db.logoDataUrl = r.result; saveDB(db); setFavicon(db); notify("ලාංඡනය සහ ටැබ් ලාංඡනය යාවත්කාලීන විය."); };
+      r.readAsDataURL(f);
+    }
+
+    function uploadSlides(input) {
+      const files = Array.from(input.files || []);
+      if (!files.length) return;
+      db.slideshowImages = db.slideshowImages || [];
+      let done = 0;
+      files.forEach(f => {
+        const r = new FileReader();
+        r.onload = () => {
+          db.slideshowImages.push(r.result);
+          if (++done === files.length) { saveDB(db); notify(`Slideshow ඡායාරූප ${done} ක් එක් කරන ලදී.`); }
+        };
+        r.readAsDataURL(f);
+      });
+    }
+
+    function removeSlide(i) {
+      db.slideshowImages.splice(i, 1); saveDB(db); notify("ඡායාරූපය ඉවත් කරන ලදී.", "warn");
+    }
+
+    function downloadBackup() {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: "application/json" }));
+      a.download = "dhamma_school_backup.json"; a.click();
+    }
+
+    function restoreBackup(input) {
+      const f = input.files[0]; if (!f) return;
+      f.text().then(t => { db = Object.assign(defaultDB(), JSON.parse(t)); saveDB(db); setFavicon(db); notify("Backup නැවත පූරණය විය."); });
+    }
+
+    render();
+  </script>
+</body>
+</html>

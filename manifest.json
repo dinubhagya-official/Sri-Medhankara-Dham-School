@@ -1,0 +1,24 @@
+{
+  "id": "./",
+  "name": "ශ්‍රී මේධංකර දහම් පාසල",
+  "short_name": "මේධංකර",
+  "lang": "si",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf6f0",
+  "theme_color": "#720e1e",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

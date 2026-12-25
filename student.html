@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ශිෂ්‍ය පැතිකඩ - ශ්‍රී මේධංකර දහම් පාසල</title>
+  <link id="appFavicon" rel="icon" type="image/jpeg" href="logo.jpeg" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="style.css" />
+
+  <link rel="manifest" href="manifest.json">
+
+<meta name="theme-color" content="#720e1e">
+
+<meta name="apple-mobile-web-app-capable"
+      content="yes">
+
+<meta name="apple-mobile-web-app-status-bar-style"
+      content="default">
+
+<link rel="apple-touch-icon"
+      href="logo.jpeg">
+
+</head>
+
+<script>
+if ("serviceWorker" in navigator) {
+    navigator.serviceWorker
+        .register("./service-worker.js")
+        .catch(console.error);
+}
+</script>
+
+<body>
+  <div id="app"></div>
+  <script src="db.js"></script>
+  <script>
+    const session = getSession();
+    if (!session || session.role !== "student") window.location.href = "index.html";
+
+    const db = loadDB();
+    setFavicon(db);
+    let activeTab = "profile";
+    let editMode = false;
+    let selectedYear = 2026;
+    let selectedTerm = "පළමු වාරය";
+    let notice = null;
+
+    function notify(text, kind = "ok") { notice = { text, kind }; render(); }
+
+    function render() {
+      const s = db.students.find(x => x.student_id === session.student_id);
+      const yrSum = s ? getYearlySummary(db, s.student_id, selectedYear) : null;
+      const termMarks = s ? db.marks.filter(m => m.student_id === s.student_id && Number(m.year) === Number(selectedYear) && m.term === selectedTerm) : [];
+
+      document.getElementById("app").innerHTML = `
+        <div class="top-banner">
+          <div class="brand">${logoHTML(db, 58)}<div><h1>ශ්‍රී මේධංකර දහම් පාසල - කනංකෙ</h1><p>${esc(session.display_name)} | ශිෂ්‍ය (Student)</p></div></div>
+          <button class="btn btn-gold" onclick="logout()">පිටවන්න(Logout)</button>
+        </div>
+        <div class="container">
+          ${notice ? `<div class="msg msg-${notice.kind}">${esc(notice.text)}</div>` : ""}
+          <div class="tabs">
+            <button class="tab-btn ${activeTab === "profile" ? "active" : ""}" onclick="activeTab='profile';notice=null;render();">මගේ පැතිකඩ</button>
+            <button class="tab-btn ${activeTab === "marks" ? "active" : ""}" onclick="activeTab='marks';notice=null;render();">මගේ ලකුණු</button>
+          </div>
+          ${!s ? `<div class="card">ශිෂ්‍ය වාර්තාව හමු නොවීය.</div>` : activeTab === "profile" ? `
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+                <div class="card-title" style="margin:0;border:none;padding:0;">මගේ ශිෂ්‍ය පැතිකඩ</div>
+                ${!editMode
+                  ? `<button class="btn btn-gold" onclick="editMode=true;render();">සංස්කරණය කරන්න</button>`
+                  : `<div class="row-actions" style="margin:0;">
+                       <button class="btn btn-maroon" onclick="saveProfile()">සුරකින්න</button>
+                       <button class="btn btn-muted" onclick="editMode=false;render();">අවලංගු කරන්න</button>
+                     </div>`}
+              </div>
+
+              <div class="grid-2" style="align-items:start;">
+                <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;">
+                  <div style="display:flex;flex-direction:column;gap:8px;align-items:center;">
+                    ${s.photoDataUrl
+                      ? `<img src="${esc(s.photoDataUrl)}" class="photo-box" />`
+                      : `<div class="photo-box" style="display:flex;align-items:center;justify-content:center;color:#777;font-size:0.85rem;text-align:center;">ඡායාරූපයක් නැත</div>`}
+                    <label class="btn btn-muted" style="padding:6px 10px;font-size:0.8rem;margin:0;">
+                      ඡායාරූපය වෙනස් කරන්න
+                      <input type="file" accept="image/*" style="display:none;" onchange="uploadMyPhoto(this)" />
+                    </label>
+                    ${s.photoDataUrl ? `<button class="btn btn-danger" style="padding:5px 10px;font-size:0.78rem;" onclick="removeMyPhoto()">ඉවත් කරන්න</button>` : ""}
+                  </div>
+                  ${!editMode ? `
+                    <div>
+                      <p><b>ශිෂ්‍ය අංකය:</b> ${esc(s.student_id)}</p>
+                      <p><b>නම (ඉංග්‍රීසි):</b> ${esc(s.full_name_en)}</p>
+                      <p><b>මුලකුරු සමඟ නම:</b> ${esc(s.name_initials || "-")}</p>
+                      <p><b>නම (සිංහල):</b> ${esc(s.full_name_si || "-")}</p>
+                      <p><b>වත්මන් ශ්‍රේණිය:</b> ${esc(getGradeForYear(s, selectedYear))}</p>
+                    </div>` : `
+                    <div class="grid" style="flex:1;min-width:240px;">
+                      <div><label>ශිෂ්‍ය අංකය (වෙනස් කළ නොහැක)</label><input value="${esc(s.student_id)}" disabled /></div>
+                      <div><label>නම (ඉංග්‍රීසි)</label><input id="se_en" value="${esc(s.full_name_en)}" /></div>
+                      <div><label>මුලකුරු සමඟ නම</label><input id="se_init" value="${esc(s.name_initials || "")}" /></div>
+                      <div><label>නම (සිංහල)</label><input id="se_si" value="${esc(s.full_name_si || "")}" /></div>
+                    </div>`}
+                </div>
+
+                ${!editMode ? `
+                  <div>
+                    <p><b>උපන්දිනය:</b> ${esc(s.dob || "-")}</p>
+                    <p><b>ඇතුළත් වූ දිනය:</b> ${esc(s.admission_date || "-")}</p>
+                    <p><b>පාසල:</b> ${esc(s.day_school || "-")}</p>
+                    <p><b>ලිපිනය:</b> ${esc(s.address || "-")}</p>
+                  </div>` : `
+                  <div class="grid">
+                    <div><label>උපන්දිනය</label><input id="se_dob" type="date" value="${esc(s.dob || "")}" /></div>
+                    <div><label>ඇතුළත් වූ දිනය</label><input id="se_adm" type="date" value="${esc(s.admission_date || "")}" /></div>
+                    <div><label>පාසල</label><input id="se_sch" value="${esc(s.day_school || "")}" /></div>
+                    <div><label>ලිපිනය</label><input id="se_addr" value="${esc(s.address || "")}" /></div>
+                  </div>`}
+              </div>
+
+              ${!editMode ? `
+                <div style="border-top:1px solid #eee4d8;margin-top:12px;padding-top:10px;font-size:0.9rem;">
+                  <p><b>පියා / භාරකරු:</b> ${esc(s.father_name || "-")} | දුර: ${esc(s.father_phone || "-")} | WhatsApp: ${esc(s.father_whatsapp || "-")} | රැකියාව: ${esc(s.father_job || "-")}</p>
+                  <p><b>මව / භාරකරු:</b> ${esc(s.mother_name || "-")} | දුර: ${esc(s.mother_phone || "-")} | WhatsApp: ${esc(s.mother_whatsapp || "-")} | රැකියාව: ${esc(s.mother_job || "-")}</p>
+                </div>` : `
+                <div class="grid" style="border-top:1px solid #eee4d8;margin-top:14px;padding-top:12px;">
+                  <div><label>පියා / භාරකරු නම</label><input id="se_fn" value="${esc(s.father_name || "")}" /></div>
+                  <div><label>පියා දුරකථන</label><input id="se_fp" value="${esc(s.father_phone || "")}" /></div>
+                  <div><label>පියා WhatsApp</label><input id="se_fw" value="${esc(s.father_whatsapp || "")}" /></div>
+                  <div><label>පියා රැකියාව</label><input id="se_fj" value="${esc(s.father_job || "")}" /></div>
+                  <div><label>මව / භාරකරු නම</label><input id="se_mn" value="${esc(s.mother_name || "")}" /></div>
+                  <div><label>මව දුරකථන</label><input id="se_mp" value="${esc(s.mother_phone || "")}" /></div>
+                  <div><label>මව WhatsApp</label><input id="se_mw" value="${esc(s.mother_whatsapp || "")}" /></div>
+                  <div><label>මව රැකියාව</label><input id="se_mj" value="${esc(s.mother_job || "")}" /></div>
+                </div>`}
+            </div>` : `
+            <div class="card">
+              <div class="grid" style="max-width:460px;">
+                <div><label>වර්ෂය</label><input type="number" value="${selectedYear}" onchange="selectedYear=Number(this.value);render();" /></div>
+                <div><label>වාරය</label><select onchange="selectedTerm=this.value;render();">${termOptions(selectedTerm)}</select></div>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="summary-box">
+                <div class="card-title">වාර්ෂික සාරාංශය (${selectedYear})</div>
+                <table>
+                  <thead><tr><th>1 වාරය</th><th>2 වාරය</th><th>3 වාරය</th><th>මුළු දින</th><th>වාර්ෂික (100)</th></tr></thead>
+                  <tbody><tr><td>${yrSum.t1?.total_100 ?? "-"}</td><td>${yrSum.t2?.total_100 ?? "-"}</td><td>${yrSum.t3?.total_100 ?? "-"}</td><td>${yrSum.totalDays}</td><td><b>${yrSum.avg}</b></td></tr></tbody>
+                </table>
+              </div>
+              <div class="summary-box">
+                <div class="card-title">වාර ලකුණු සාරාංශය (${selectedTerm})</div>
+                <table>
+                  <thead><tr><th>පැමිණි දින</th><th>පැමිණීම</th><th>පූජා</th><th>අධ්‍යයන</th><th>මුළු (100)</th></tr></thead>
+                  <tbody>${termMarks.map(m => `<tr><td>${m.days_attended}</td><td>${m.attendance_mark}</td><td>${m.offering_mark}</td><td>${m.academic_mark}</td><td><b>${m.total_100}</b></td></tr>`).join("") || `<tr><td colspan="5">ලකුණු වාර්තා නොමැත.</td></tr>`}</tbody>
+                </table>
+              </div>
+            </div>`}
+        </div>`;
+    }
+
+    function uploadMyPhoto(input) {
+      const f = input.files[0]; if (!f) return;
+      const s = db.students.find(x => x.student_id === session.student_id); if (!s) return;
+      const r = new FileReader();
+      r.onload = () => { s.photoDataUrl = r.result; saveDB(db); notify("ඡායාරූපය යාවත්කාලීන විය."); };
+      r.readAsDataURL(f);
+    }
+
+    function removeMyPhoto() {
+      const s = db.students.find(x => x.student_id === session.student_id); if (!s) return;
+      s.photoDataUrl = ""; saveDB(db); notify("ඡායාරූපය ඉවත් කරන ලදී.", "warn");
+    }
+
+    function saveProfile() {
+      const s = db.students.find(x => x.student_id === session.student_id);
+      if (!s) return;
+      s.full_name_en = document.getElementById("se_en").value.trim().toUpperCase() || s.full_name_en;
+      s.name_initials = document.getElementById("se_init").value.trim();
+      s.full_name_si = document.getElementById("se_si").value.trim();
+      s.dob = document.getElementById("se_dob").value;
+      s.admission_date = document.getElementById("se_adm").value;
+      s.day_school = document.getElementById("se_sch").value.trim();
+      s.address = document.getElementById("se_addr").value.trim();
+      s.father_name = document.getElementById("se_fn").value.trim();
+      s.father_phone = document.getElementById("se_fp").value.trim();
+      s.father_whatsapp = document.getElementById("se_fw").value.trim();
+      s.father_job = document.getElementById("se_fj").value.trim();
+      s.mother_name = document.getElementById("se_mn").value.trim();
+      s.mother_phone = document.getElementById("se_mp").value.trim();
+      s.mother_whatsapp = document.getElementById("se_mw").value.trim();
+      s.mother_job = document.getElementById("se_mj").value.trim();
+      editMode = false;
+      saveDB(db);
+      notify("පැතිකඩ සුරකින ලදී.");
+    }
+
+    render();
+  </script>
+</body>
+</html>
